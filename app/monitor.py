@@ -6,13 +6,13 @@ from .rules import RuleEngine
 
 class Monitor:
     def __init__(self,store):
-        self.store=store; self.lock=threading.RLock(); self.stop_flag=threading.Event(); self.thread=None; self.jpeg=None; self.feature=None; self.feature_at=0.; self.vision=None; self.state={'phase':'idle','demo':False,'fps':0,'detections':{},'alerts':[],'driver':None,'faces':0,'error':'','event_count':0,'scenario':'normal'}
+        self.store=store; self.lock=threading.RLock(); self.stop_flag=threading.Event(); self.thread=None; self.jpeg=None; self.feature=None; self.feature_at=0.; self.vision=None; self.state={'phase':'idle','demo':False,'fps':0,'detections':{},'alerts':[],'driver':None,'faces':0,'error':'','event_count':0,'scenario':'normal','run_id':0,'voice_events':[]}
     def status(self):
         with self.lock: return {**self.state,'models':model_files()}
     def start(self,camera,conf,device,demo):
         with self.lock:
             if self.thread and self.thread.is_alive(): raise ValueError('İzleme zaten çalışıyor.')
-            self.stop_flag.clear(); self.jpeg=None; self.feature=None; self.state.update(phase='starting',demo=demo,fps=0,detections={},alerts=[],driver=None,faces=0,error='',event_count=0,scenario='SafeDriving')
+            self.stop_flag.clear(); self.jpeg=None; self.feature=None; self.state.update(phase='starting',demo=demo,fps=0,detections={},alerts=[],driver=None,faces=0,error='',event_count=0,scenario='SafeDriving',run_id=self.state['run_id']+1,voice_events=[])
             self.thread=threading.Thread(target=self.run,args=(camera,conf,device,demo),daemon=True); self.thread.start()
     def stop(self):
         with self.lock:
@@ -57,14 +57,16 @@ class Monitor:
                     gallery=self.store.embeddings(); last_gallery=t
                 driver=identify(feat,gallery) if not demo else None
                 new,active=rules.update(det,t)
+                voice_events=[]
                 for k,s in new:
                     if sid is not None: self.store.event(sid,driver['id'] if driver else None,k,s)
                     count+=1
+                    voice_events.append({'id':count,'kind':k})
                 ok,jpeg=cv2.imencode('.jpg',frame,[cv2.IMWRITE_JPEG_QUALITY,80])
                 if not ok: raise RuntimeError('Görüntü kodlanamadı.')
                 with self.lock:
                     self.jpeg=jpeg.tobytes(); self.feature=feat; self.feature_at=t
-                    self.state.update(fps=round(1/max(.12,time.monotonic()-begin),1),detections=det,alerts=active,driver=driver,faces=faces,event_count=count)
+                    self.state.update(fps=round(1/max(.12,time.monotonic()-begin),1),detections=det,alerts=active,driver=driver,faces=faces,event_count=count,voice_events=(self.state['voice_events']+voice_events)[-32:])
                 self.stop_flag.wait(max(0,.12-(time.monotonic()-begin)))
         except Exception as e:
             with self.lock: self.state.update(phase='error',error=str(e))
